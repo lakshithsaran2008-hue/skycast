@@ -1,5 +1,6 @@
 /* Skycast v1: weather map + forecast. Data: Open-Meteo (no API key needed). */
 const API = 'https://api.open-meteo.com/v1/forecast';
+const HISTORY_API = 'https://archive-api.open-meteo.com/v1/archive';
 const GEO = 'https://geocoding-api.open-meteo.com/v1/search';
 const REV = 'https://api.bigdatacloud.net/data/reverse-geocode-client';
 const FALLBACK = { lat: 28.6139, lon: 77.209, name: 'New Delhi, India' };
@@ -8,7 +9,7 @@ function fallbackPlace() { const h = getHome(); return h ? { lat: h.lat, lon: h.
 
 const $ = (s) => document.querySelector(s);
 const state = { lat: null, lon: null, name: '', layer: 'rain', tempUnit: 'C', windUnit: 'kmh', data: null };
-let map, pin, searchTimer;
+let map, pin, searchTimer, historyToken = 0;
 
 /* ---------- helpers ---------- */
 const WMO = {
@@ -95,6 +96,8 @@ function showStatus(msg, err) {
 }
 
 async function setLocation(lat, lon, name, zoom, source) {
+  const historyRequest = ++historyToken;
+  state.history = null; state.historyState = 'loading';
   state.lat = lat; state.lon = lon; state.source = source || '';
   if (pin) pin.setLatLng([lat, lon]);
   else pin = L.marker([lat, lon], { icon: L.divIcon({ className: '', html: '<div class="pin"></div>', iconSize: [22, 22], iconAnchor: [11, 11] }), interactive: true, keyboard: false }).addTo(map);
@@ -111,12 +114,23 @@ async function setLocation(lat, lon, name, zoom, source) {
       '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,sunrise,sunset,uv_index_max' +
       '&forecast_days=16&timezone=auto&wind_speed_unit=kmh';
     for (let tryNo = 0; ; tryNo++) {   // the free weather service is sometimes busy: wait and try again
-      try { state.data = await getJSON(url); break; }
-      catch (err) { if (tryNo >= 2) throw err; showStatus('Weather service is busy, trying again…'); await new Promise((r) => setTimeout(r, 2000 * (tryNo + 1))); }
+      try {
+        const data = await getJSON(url);
+        if (historyRequest !== historyToken) return;
+        state.data = data;
+        break;
+      } catch (err) {
+        if (historyRequest !== historyToken) return;
+        if (tryNo >= 2) throw err;
+        showStatus('Weather service is busy, trying again…');
+        await new Promise((r) => setTimeout(r, 2000 * (tryNo + 1)));
+      }
     }
     state.name = await namePromise;
+    if (historyRequest !== historyToken) return;
     showStatus('');
     render();
+    loadHistory(lat, lon, historyRequest);
     loadSeasonal(lat, lon);
   } catch (e) {
     const why = String((e && e.message) || '');
@@ -182,8 +196,88 @@ function render() {
   $('#stats').innerHTML = stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   drawChart();
   drawDaily();
+  drawHistory();
   drawSeasonal();
   drawGrid();
+}
+
+function historyDate(date, timezone) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(date);
+  const part = (type) => parts.find((p) => p.type === type).value;
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
+async function loadHistory(lat, lon, request) {
+  const timezone = state.data.timezone || 'UTC';
+  const end = new Date(`${historyDate(new Date(), timezone)}T00:00:00Z`);
+  end.setUTCDate(end.getUTCDate() - 5);
+  const start = new Date(end);
+  start.setUTCDate(start.getUTCDate() - 364);
+  const date = (d) => d.toISOString().slice(0, 10);
+  const url = `${HISTORY_API}?latitude=${lat}&longitude=${lon}` +
+    `&start_date=${date(start)}&end_date=${date(end)}` +
+    '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum&timezone=auto';
+  try {
+    const data = await getJSON(url);
+    if (request !== historyToken) return;
+    if (!data.daily || !Array.isArray(data.daily.time) || data.daily.time.length !== 365) {
+      throw new Error('Historical data did not include 365 days');
+    }
+    state.history = data.daily;
+    state.historyState = 'ok';
+  } catch (e) {
+    if (request !== historyToken) return;
+    state.history = null;
+    state.historyState = 'error';
+  }
+  drawHistory();
+}
+
+function drawHistory() {
+  const status = $('#history-status'), list = $('#history');
+  if (!status || !list) return;
+  if (state.historyState === 'loading') {
+    status.textContent = 'Loading historical observations…';
+    list.innerHTML = '';
+    return;
+  }
+  if (state.historyState !== 'ok' || !state.history) {
+    status.textContent = 'Historical observations are not available for this spot right now.';
+    list.innerHTML = '';
+    return;
+  }
+  const d = state.history;
+  const firstDate = new Date(`${d.time[0]}T00:00:00`).toLocaleDateString(undefined, {
+    month: 'short', day: 'numeric', year: 'numeric',
+  });
+  const lastDate = new Date(`${d.time[d.time.length - 1]}T00:00:00`).toLocaleDateString(undefined, {
+    month: 'short', day: 'numeric', year: 'numeric',
+  });
+  status.textContent = `Observed daily conditions from ${firstDate} to ${lastDate}; archive data may lag by a few days.`;
+  const temps = d.temperature_2m_min.concat(d.temperature_2m_max).filter(Number.isFinite);
+  const lo = temps.length ? Math.min(...temps) : 0, hi = temps.length ? Math.max(...temps) : 1;
+  const span = hi - lo || 1;
+  list.innerHTML = d.time.map((day, i) => {
+    const min = d.temperature_2m_min[i], max = d.temperature_2m_max[i];
+    const hasRange = Number.isFinite(min) && Number.isFinite(max);
+    const left = hasRange ? ((min - lo) / span) * 100 : 0;
+    const width = hasRange ? Math.max(((max - min) / span) * 100, 6) : 0;
+    const [icon, condition] = wmo(d.weather_code[i]);
+    const rain = Number.isFinite(d.precipitation_sum[i]) ? `${d.precipitation_sum[i].toFixed(1)} mm` : '–';
+    const label = new Date(`${day}T00:00:00`).toLocaleDateString(undefined, {
+      weekday: 'short', month: 'short', day: 'numeric',
+    });
+    const temperatures = hasRange
+      ? `<span class="lo">${fmtT(min)}</span> <span class="hi">${fmtT(max)}</span>`
+      : '–';
+    return `<li><time datetime="${day}" title="${day}">${label}</time>` +
+      `<span class="history-condition" title="${condition}"><i>${icon}</i><span>${condition}</span></span>` +
+      `<span class="history-rain" title="Observed precipitation">${rain}</span>` +
+      `<span class="bar${hasRange ? '' : ' empty'}"><i style="left:${left}%;width:${width}%"></i></span>` +
+      `<span class="history-temps" title="${hasRange ? `Low ${fmtT(min)}, high ${fmtT(max)}` : 'Temperature unavailable'}">${temperatures}</span></li>`;
+  }).join('');
 }
 
 function drawDaily() {
