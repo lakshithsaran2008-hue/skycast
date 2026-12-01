@@ -9,7 +9,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#10222e">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="description" content="Interactive weather map with wind, temperature, rain, cloud and pressure layers and a 16-day forecast for any place.">
+<meta name="description" content="Interactive weather map with wind, temperature, rain, cloud and pressure layers, daily weather history and a 3-month outlook for any place.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -100,8 +100,6 @@
       <canvas id="chart" height="170"></canvas>
       <div class="legend"><span class="dot t"></span>Temperature <span class="dot r"></span>Rain</div>
 
-      <h2>16-day forecast</h2>
-      <ul id="daily" class="daily"></ul>
       <h2>365-day history</h2>
       <p id="history-status" class="history-status" aria-live="polite">Loading historical observations…</p>
       <ul id="history" class="daily history" aria-label="Daily weather history"></ul>
