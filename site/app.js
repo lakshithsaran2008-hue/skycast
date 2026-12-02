@@ -349,8 +349,7 @@ function drawCalendar(now = new Date()) {
     const tempTitle = hasRange
       ? `${isForecast ? 'Forecast' : 'Climate estimate (1991–2020 normal)'}: low ${fmtT(min)}, high ${fmtT(max)}`
       : `${isForecast ? 'Forecast' : 'Climate estimate'} temperatures unavailable`;
-    return `<li class="calendar-${isForecast ? 'forecast' : 'estimate'}"><span class="calendar-date"><time datetime="${day}" title="${day}">${label}</time>` +
-      `${isForecast ? '' : '<small class="calendar-normal-tag">Climate normal</small>'}</span>` +
+    return `<li class="calendar-${isForecast ? 'forecast' : 'estimate'}"><span class="calendar-date"><time datetime="${day}" title="${day}">${label}</time></span>` +
       `<span class="calendar-condition" title="${condition}"><i aria-hidden="true">${icon}</i><span>${condition}</span></span>` +
       `<span class="calendar-precip" title="${isForecast ? 'Forecast precipitation' : 'Climate estimate of mean daily precipitation (1991–2020)'}">${rain}${pop}</span>` +
       `<span class="bar${hasRange ? '' : ' empty'}"><i style="left:${left}%;width:${width}%"></i></span>` +
