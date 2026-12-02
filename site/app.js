@@ -241,23 +241,35 @@ function buildClimateNormals(data) {
   const values = new Map();
   for (let i = 0; i < d.time.length; i++) {
     const key = d.time[i].slice(5, 10);
-    if (!values.has(key)) values.set(key, { min: 0, max: 0, precipitation: 0, minCount: 0, maxCount: 0, precipitationCount: 0 });
+    if (!values.has(key)) {
+      values.set(key, {
+        min: 0, max: 0, precipitation: 0, minCount: 0, maxCount: 0, precipitationCount: 0,
+        weatherCodes: new Map(),
+      });
+    }
     const sample = values.get(key);
     if (Number.isFinite(d.temperature_2m_min[i])) { sample.min += d.temperature_2m_min[i]; sample.minCount++; }
     if (Number.isFinite(d.temperature_2m_max[i])) { sample.max += d.temperature_2m_max[i]; sample.maxCount++; }
     if (Number.isFinite(d.precipitation_sum[i])) { sample.precipitation += d.precipitation_sum[i]; sample.precipitationCount++; }
+    if (Number.isFinite(d.weather_code[i])) {
+      const code = d.weather_code[i];
+      sample.weatherCodes.set(code, (sample.weatherCodes.get(code) || 0) + 1);
+    }
   }
   const keys = new Set(calendarDates('2020-01-01', '2020-12-31').map((day) => day.slice(5)));
   const normals = new Map();
   for (const key of keys) {
     const sample = values.get(key);
-    if (!sample || !sample.minCount || !sample.maxCount || !sample.precipitationCount) {
+    if (!sample || !sample.minCount || !sample.maxCount || !sample.precipitationCount || !sample.weatherCodes.size) {
       throw new Error('Climate archive is missing daily normals');
     }
+    const weatherCode = [...sample.weatherCodes.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0];
     normals.set(key, {
       min: sample.min / sample.minCount,
       max: sample.max / sample.maxCount,
       precipitation: sample.precipitation / sample.precipitationCount,
+      weatherCode,
     });
   }
   return normals;
@@ -266,7 +278,7 @@ function buildClimateNormals(data) {
 async function loadClimate(lat, lon, request) {
   const url = `${ARCHIVE_API}?latitude=${lat}&longitude=${lon}` +
     '&start_date=1991-01-01&end_date=2020-12-31' +
-    '&daily=temperature_2m_max,temperature_2m_min,precipitation_sum&timezone=auto';
+    '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum&timezone=auto';
   try {
     const data = await getJSON(url);
     if (request !== locationToken) return;
@@ -304,7 +316,7 @@ function drawCalendar(now = new Date()) {
     ? `Actual API forecast through ${calendarLabel(forecastEnd, { month: 'short', day: 'numeric', year: 'numeric' })} (${forecastDays.length} days).`
     : 'No actual API forecast dates are available in this range.';
   if (state.climateState === 'ready') {
-    status.textContent = `Daily calendar from ${firstLabel} through ${endLabel} (${days.length} dates). ${forecastLabel} The remaining ${climateDays.length} rows are climate estimates derived from 1991–2020 daily averages in the Open-Meteo Archive, not weather forecasts.`;
+    status.textContent = `Daily calendar from ${firstLabel} through ${endLabel} (${days.length} dates). ${forecastLabel} The remaining ${climateDays.length} rows show climate normals: the most frequent daily condition and 1991–2020 average temperatures and precipitation from the Open-Meteo Archive, not weather forecasts.`;
   } else if (state.climateState === 'error') {
     status.textContent = `Daily calendar from ${firstLabel} through ${endLabel}. ${forecastLabel} Climate estimates could not be loaded from the Open-Meteo Archive; only actual forecast dates are shown.`;
   } else {
@@ -328,7 +340,7 @@ function drawCalendar(now = new Date()) {
     const hasRange = Number.isFinite(min) && Number.isFinite(max);
     const left = hasRange ? ((min - lo) / span) * 100 : 0;
     const width = hasRange ? Math.max(((max - min) / span) * 100, 6) : 0;
-    const [icon, condition] = isForecast ? wmo(d.weather_code[i]) : ['📊', 'Climate estimate'];
+    const [icon, condition] = isForecast ? wmo(d.weather_code[i]) : wmo(normal.weatherCode);
     const precipitation = isForecast ? d.precipitation_sum[i] : normal.precipitation;
     const rain = Number.isFinite(precipitation) ? `${precipitation.toFixed(1)} mm` : '–';
     const pop = isForecast && Number.isFinite(d.precipitation_probability_max[i]) ? `<small>${d.precipitation_probability_max[i]}% chance</small>` : '';
@@ -337,7 +349,8 @@ function drawCalendar(now = new Date()) {
     const tempTitle = hasRange
       ? `${isForecast ? 'Forecast' : 'Climate estimate (1991–2020 normal)'}: low ${fmtT(min)}, high ${fmtT(max)}`
       : `${isForecast ? 'Forecast' : 'Climate estimate'} temperatures unavailable`;
-    return `<li class="calendar-${isForecast ? 'forecast' : 'estimate'}"><time datetime="${day}" title="${day}">${label}</time>` +
+    return `<li class="calendar-${isForecast ? 'forecast' : 'estimate'}"><span class="calendar-date"><time datetime="${day}" title="${day}">${label}</time>` +
+      `${isForecast ? '' : '<small class="calendar-normal-tag">Climate normal</small>'}</span>` +
       `<span class="calendar-condition" title="${condition}"><i aria-hidden="true">${icon}</i><span>${condition}</span></span>` +
       `<span class="calendar-precip" title="${isForecast ? 'Forecast precipitation' : 'Climate estimate of mean daily precipitation (1991–2020)'}">${rain}${pop}</span>` +
       `<span class="bar${hasRange ? '' : ' empty'}"><i style="left:${left}%;width:${width}%"></i></span>` +
