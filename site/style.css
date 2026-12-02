@@ -38,6 +38,7 @@ body.dark-map.osm-base .leaflet-tile-pane{filter:grayscale(1) invert(1) brightne
 h2{font-size:15px;font-weight:600;margin:26px 0 10px;color:var(--text)}
 .place{font-size:20px;font-weight:700;line-height:1.25}
 .place-src{color:var(--muted);font-size:12px;margin-top:4px;line-height:1.4}
+.current-date{color:var(--muted);font-size:14px;font-weight:600;margin-top:4px}
 .now-row{display:flex;align-items:center;gap:16px;margin-top:14px}
 .now-icon{font-size:56px;line-height:1}
 .now-temp{font-size:48px;font-weight:700;line-height:1}

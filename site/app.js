@@ -180,6 +180,7 @@ function render() {
   $('#place').textContent = state.name;
   if (pin) pin.setTooltipContent(`${icon} ${fmtT(c.temperature_2m)} · ${fmtW(c.wind_speed_10m)} · ${state.name.split(',')[0]}`);
   $('#place-src').textContent = `${state.lat.toFixed(3)}, ${state.lon.toFixed(3)}${state.source ? ' · ' + state.source : ''}`;
+  drawCurrentDate();
   $('#now-icon').textContent = icon;
   $('#now-temp').textContent = fmtT(c.temperature_2m);
   $('#now-desc').textContent = `${desc}. Feels like ${fmtT(c.apparent_temperature)}`;
@@ -198,6 +199,17 @@ function render() {
   drawHistory();
   drawSeasonal();
   drawGrid();
+}
+
+function drawCurrentDate(now = new Date()) {
+  const timezone = state.data && state.data.timezone;
+  $('#current-date').textContent = new Intl.DateTimeFormat(undefined, {
+    timeZone: timezone || undefined,
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(now);
 }
 
 function historyDate(date, timezone) {
@@ -248,11 +260,11 @@ function drawHistory() {
     return;
   }
   const d = state.history;
-  const firstDate = new Date(`${d.time[0]}T00:00:00`).toLocaleDateString(undefined, {
-    month: 'short', day: 'numeric', year: 'numeric',
+  const firstDate = new Date(`${d.time[0]}T00:00:00Z`).toLocaleDateString(undefined, {
+    timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric',
   });
-  const lastDate = new Date(`${d.time[d.time.length - 1]}T00:00:00`).toLocaleDateString(undefined, {
-    month: 'short', day: 'numeric', year: 'numeric',
+  const lastDate = new Date(`${d.time[d.time.length - 1]}T00:00:00Z`).toLocaleDateString(undefined, {
+    timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric',
   });
   status.textContent = `Observed daily conditions from ${firstDate} to ${lastDate}; archive data may lag by a few days.`;
   const temps = d.temperature_2m_min.concat(d.temperature_2m_max).filter(Number.isFinite);
@@ -265,8 +277,8 @@ function drawHistory() {
     const width = hasRange ? Math.max(((max - min) / span) * 100, 6) : 0;
     const [icon, condition] = wmo(d.weather_code[i]);
     const rain = Number.isFinite(d.precipitation_sum[i]) ? `${d.precipitation_sum[i].toFixed(1)} mm` : '–';
-    const label = new Date(`${day}T00:00:00`).toLocaleDateString(undefined, {
-      weekday: 'short', month: 'short', day: 'numeric',
+    const label = new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, {
+      timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric',
     });
     const temperatures = hasRange
       ? `<span class="lo">${fmtT(min)}</span> <span class="hi">${fmtT(max)}</span>`
@@ -427,6 +439,7 @@ function initSearch() {
 /* ---------- boot ---------- */
 function init() {
   if (/netlify\.app$/.test(location.hostname)) document.body.classList.add('netlify');
+  setInterval(drawCurrentDate, 60000);
   state.tempUnit = load('sc_temp') || 'C'; state.windUnit = load('sc_wind') || 'kmh';
   $('#u-temp').value = state.tempUnit; $('#u-wind').value = state.windUnit;
   initMap(); initSearch();
