@@ -243,14 +243,18 @@ function buildClimateNormals(data) {
     const key = d.time[i].slice(5, 10);
     if (!values.has(key)) {
       values.set(key, {
-        min: 0, max: 0, precipitation: 0, minCount: 0, maxCount: 0, precipitationCount: 0,
+        min: 0, max: 0, precipitation: 0, minCount: 0, maxCount: 0, precipitationCount: 0, wetDayCount: 0,
         weatherCodes: new Map(),
       });
     }
     const sample = values.get(key);
     if (Number.isFinite(d.temperature_2m_min[i])) { sample.min += d.temperature_2m_min[i]; sample.minCount++; }
     if (Number.isFinite(d.temperature_2m_max[i])) { sample.max += d.temperature_2m_max[i]; sample.maxCount++; }
-    if (Number.isFinite(d.precipitation_sum[i])) { sample.precipitation += d.precipitation_sum[i]; sample.precipitationCount++; }
+    if (Number.isFinite(d.precipitation_sum[i])) {
+      sample.precipitation += d.precipitation_sum[i];
+      sample.precipitationCount++;
+      if (d.precipitation_sum[i] > 0) sample.wetDayCount++;
+    }
     if (Number.isFinite(d.weather_code[i])) {
       const code = d.weather_code[i];
       sample.weatherCodes.set(code, (sample.weatherCodes.get(code) || 0) + 1);
@@ -269,6 +273,7 @@ function buildClimateNormals(data) {
       min: sample.min / sample.minCount,
       max: sample.max / sample.maxCount,
       precipitation: sample.precipitation / sample.precipitationCount,
+      rainChance: Math.round((sample.wetDayCount / sample.precipitationCount) * 100),
       weatherCode,
     });
   }
@@ -316,7 +321,7 @@ function drawCalendar(now = new Date()) {
     ? `Actual API forecast through ${calendarLabel(forecastEnd, { month: 'short', day: 'numeric', year: 'numeric' })} (${forecastDays.length} days).`
     : 'No actual API forecast dates are available in this range.';
   if (state.climateState === 'ready') {
-    status.textContent = `Daily calendar from ${firstLabel} through ${endLabel} (${days.length} dates). ${forecastLabel} The remaining ${climateDays.length} rows show climate normals: the most frequent daily condition and 1991–2020 average temperatures and precipitation from the Open-Meteo Archive, not weather forecasts.`;
+    status.textContent = `Daily calendar from ${firstLabel} through ${endLabel} (${days.length} dates). ${forecastLabel} The remaining ${climateDays.length} rows show 1991–2020 climate normals, not weather forecasts. Their rain-day frequency is the historical share of matching calendar days with measurable precipitation (>0 mm).`;
   } else if (state.climateState === 'error') {
     status.textContent = `Daily calendar from ${firstLabel} through ${endLabel}. ${forecastLabel} Climate estimates could not be loaded from the Open-Meteo Archive; only actual forecast dates are shown.`;
   } else {
@@ -343,7 +348,10 @@ function drawCalendar(now = new Date()) {
     const [icon, condition] = isForecast ? wmo(d.weather_code[i]) : wmo(normal.weatherCode);
     const precipitation = isForecast ? d.precipitation_sum[i] : normal.precipitation;
     const rain = Number.isFinite(precipitation) ? `${precipitation.toFixed(1)} mm` : '–';
-    const pop = isForecast && Number.isFinite(d.precipitation_probability_max[i]) ? `<small>${d.precipitation_probability_max[i]}% chance</small>` : '';
+    const rainChance = isForecast ? d.precipitation_probability_max[i] : normal.rainChance;
+    const pop = Number.isFinite(rainChance)
+      ? `<small>${rainChance}% ${isForecast ? 'chance' : 'rain-day freq.'}</small>`
+      : '';
     const label = calendarLabel(day, { weekday: 'short', month: 'short', day: 'numeric' });
     const temperatures = hasRange ? `<span class="lo">${fmtT(min)}</span> <span class="hi">${fmtT(max)}</span>` : '–';
     const tempTitle = hasRange
@@ -351,7 +359,7 @@ function drawCalendar(now = new Date()) {
       : `${isForecast ? 'Forecast' : 'Climate estimate'} temperatures unavailable`;
     return `<li class="calendar-${isForecast ? 'forecast' : 'estimate'}"><span class="calendar-date"><time datetime="${day}" title="${day}">${label}</time></span>` +
       `<span class="calendar-condition" title="${condition}"><i aria-hidden="true">${icon}</i><span>${condition}</span></span>` +
-      `<span class="calendar-precip" title="${isForecast ? 'Forecast precipitation' : 'Climate estimate of mean daily precipitation (1991–2020)'}">${rain}${pop}</span>` +
+      `<span class="calendar-precip" title="${isForecast ? 'Forecast precipitation and probability' : 'Climate normal precipitation; rain-day frequency is the 1991–2020 share of matching dates with more than 0 mm precipitation'}">${rain}${pop}</span>` +
       `<span class="bar${hasRange ? '' : ' empty'}"><i style="left:${left}%;width:${width}%"></i></span>` +
       `<span class="calendar-temps" title="${tempTitle}">${temperatures}</span></li>`;
   }).join('');
