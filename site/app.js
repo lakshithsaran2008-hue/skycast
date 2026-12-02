@@ -1,5 +1,6 @@
 /* Skycast v1: weather map + forecast. Data: Open-Meteo (no API key needed). */
 const API = 'https://api.open-meteo.com/v1/forecast';
+const ARCHIVE_API = 'https://archive-api.open-meteo.com/v1/archive';
 const GEO = 'https://geocoding-api.open-meteo.com/v1/search';
 const REV = 'https://api.bigdatacloud.net/data/reverse-geocode-client';
 const FALLBACK = { lat: 28.6139, lon: 77.209, name: 'New Delhi, India' };
@@ -7,7 +8,10 @@ function getHome() { try { const h = JSON.parse(localStorage.getItem('sc_home'))
 function fallbackPlace() { const h = getHome(); return h ? { lat: h.lat, lon: h.lon, name: h.name, src: 'Your saved home' } : { lat: FALLBACK.lat, lon: FALLBACK.lon, name: FALLBACK.name, src: 'Default location' }; }
 
 const $ = (s) => document.querySelector(s);
-const state = { lat: null, lon: null, name: '', layer: 'rain', tempUnit: 'C', windUnit: 'kmh', data: null, calendarStart: null };
+const state = {
+  lat: null, lon: null, name: '', layer: 'rain', tempUnit: 'C', windUnit: 'kmh',
+  data: null, calendarStart: null, climate: null, climateState: 'idle',
+};
 let map, pin, searchTimer, locationToken = 0;
 
 /* ---------- helpers ---------- */
@@ -96,6 +100,8 @@ function showStatus(msg, err) {
 
 async function setLocation(lat, lon, name, zoom, source) {
   const request = ++locationToken;
+  state.climate = null;
+  state.climateState = 'loading';
   state.lat = lat; state.lon = lon; state.source = source || '';
   if (pin) pin.setLatLng([lat, lon]);
   else pin = L.marker([lat, lon], { icon: L.divIcon({ className: '', html: '<div class="pin"></div>', iconSize: [22, 22], iconAnchor: [11, 11] }), interactive: true, keyboard: false }).addTo(map);
@@ -128,6 +134,7 @@ async function setLocation(lat, lon, name, zoom, source) {
     if (request !== locationToken) return;
     showStatus('');
     render();
+    loadClimate(lat, lon, request);
     loadSeasonal(lat, lon);
   } catch (e) {
     const why = String((e && e.message) || '');
@@ -228,6 +235,51 @@ function calendarLabel(day, options) {
   return new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, { timeZone: 'UTC', ...options });
 }
 
+function buildClimateNormals(data) {
+  const d = data.daily;
+  if (!d || !Array.isArray(d.time) || d.time.length < 10958) throw new Error('Climate archive is incomplete');
+  const values = new Map();
+  for (let i = 0; i < d.time.length; i++) {
+    const key = d.time[i].slice(5, 10);
+    if (!values.has(key)) values.set(key, { min: 0, max: 0, precipitation: 0, minCount: 0, maxCount: 0, precipitationCount: 0 });
+    const sample = values.get(key);
+    if (Number.isFinite(d.temperature_2m_min[i])) { sample.min += d.temperature_2m_min[i]; sample.minCount++; }
+    if (Number.isFinite(d.temperature_2m_max[i])) { sample.max += d.temperature_2m_max[i]; sample.maxCount++; }
+    if (Number.isFinite(d.precipitation_sum[i])) { sample.precipitation += d.precipitation_sum[i]; sample.precipitationCount++; }
+  }
+  const keys = new Set(calendarDates('2020-01-01', '2020-12-31').map((day) => day.slice(5)));
+  const normals = new Map();
+  for (const key of keys) {
+    const sample = values.get(key);
+    if (!sample || !sample.minCount || !sample.maxCount || !sample.precipitationCount) {
+      throw new Error('Climate archive is missing daily normals');
+    }
+    normals.set(key, {
+      min: sample.min / sample.minCount,
+      max: sample.max / sample.maxCount,
+      precipitation: sample.precipitation / sample.precipitationCount,
+    });
+  }
+  return normals;
+}
+
+async function loadClimate(lat, lon, request) {
+  const url = `${ARCHIVE_API}?latitude=${lat}&longitude=${lon}` +
+    '&start_date=1991-01-01&end_date=2020-12-31' +
+    '&daily=temperature_2m_max,temperature_2m_min,precipitation_sum&timezone=auto';
+  try {
+    const data = await getJSON(url);
+    if (request !== locationToken) return;
+    state.climate = buildClimateNormals(data);
+    state.climateState = 'ready';
+  } catch (e) {
+    if (request !== locationToken) return;
+    state.climate = null;
+    state.climateState = 'error';
+  }
+  drawCalendar();
+}
+
 function refreshDateDisplays(now = new Date()) {
   drawCurrentDate(now);
   if (state.data && state.calendarStart !== locationDate(now, state.data.timezone || 'UTC')) drawCalendar(now);
@@ -242,35 +294,54 @@ function drawCalendar(now = new Date()) {
   const forecastByDate = new Map(d.time.map((day, i) => [day, i]));
   const forecastDays = days.filter((day) => forecastByDate.has(day));
   const forecastEnd = forecastDays[forecastDays.length - 1];
+  const climateDays = state.climateState === 'ready'
+    ? days.filter((day) => !forecastByDate.has(day) && state.climate.has(day.slice(5)))
+    : [];
+  const visibleDays = days.filter((day) => forecastByDate.has(day) || state.climate && state.climate.has(day.slice(5)));
   const firstLabel = calendarLabel(start, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
   const endLabel = calendarLabel(end, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
   const forecastLabel = forecastEnd
-    ? `Actual forecast is available through ${calendarLabel(forecastEnd, { month: 'short', day: 'numeric', year: 'numeric' })}; later dates are marked unavailable.`
-    : 'Actual forecast data is unavailable for this date range.';
-  status.textContent = `Daily calendar from ${firstLabel} through ${endLabel} (${days.length} days). ${forecastLabel}`;
-  const temps = d.temperature_2m_min.concat(d.temperature_2m_max).filter(Number.isFinite);
-  const lo = temps.length ? Math.min(...temps) : 0, hi = temps.length ? Math.max(...temps) : 1;
+    ? `Actual API forecast through ${calendarLabel(forecastEnd, { month: 'short', day: 'numeric', year: 'numeric' })} (${forecastDays.length} days).`
+    : 'No actual API forecast dates are available in this range.';
+  if (state.climateState === 'ready') {
+    status.textContent = `Daily calendar from ${firstLabel} through ${endLabel} (${days.length} dates). ${forecastLabel} The remaining ${climateDays.length} rows are climate estimates derived from 1991–2020 daily averages in the Open-Meteo Archive, not weather forecasts.`;
+  } else if (state.climateState === 'error') {
+    status.textContent = `Daily calendar from ${firstLabel} through ${endLabel}. ${forecastLabel} Climate estimates could not be loaded from the Open-Meteo Archive; only actual forecast dates are shown.`;
+  } else {
+    status.textContent = `Daily calendar from ${firstLabel} through ${endLabel}. ${forecastLabel} Loading 1991–2020 daily climate estimates; only actual forecast dates are shown until they are ready.`;
+  }
+  status.classList.toggle('err', state.climateState === 'error');
+  const temperatures = visibleDays.flatMap((day) => {
+    const i = forecastByDate.get(day), normal = state.climate && state.climate.get(day.slice(5));
+    return i != null
+      ? [d.temperature_2m_min[i], d.temperature_2m_max[i]]
+      : normal ? [normal.min, normal.max] : [];
+  }).filter(Number.isFinite);
+  const lo = temperatures.length ? Math.min(...temperatures) : 0, hi = temperatures.length ? Math.max(...temperatures) : 1;
   const span = hi - lo || 1;
-  list.innerHTML = days.map((day) => {
+  list.innerHTML = visibleDays.map((day) => {
     const i = forecastByDate.get(day);
-    const available = i != null;
-    const min = available ? d.temperature_2m_min[i] : null;
-    const max = available ? d.temperature_2m_max[i] : null;
-    const hasRange = available && Number.isFinite(min) && Number.isFinite(max);
+    const isForecast = i != null;
+    const normal = isForecast ? null : state.climate.get(day.slice(5));
+    const min = isForecast ? d.temperature_2m_min[i] : normal.min;
+    const max = isForecast ? d.temperature_2m_max[i] : normal.max;
+    const hasRange = Number.isFinite(min) && Number.isFinite(max);
     const left = hasRange ? ((min - lo) / span) * 100 : 0;
     const width = hasRange ? Math.max(((max - min) / span) * 100, 6) : 0;
-    const [icon, condition] = available ? wmo(d.weather_code[i]) : ['–', 'Forecast unavailable'];
-    const rain = available && Number.isFinite(d.precipitation_sum[i]) ? `${d.precipitation_sum[i].toFixed(1)} mm` : '–';
-    const pop = available && Number.isFinite(d.precipitation_probability_max[i]) ? `<small>${d.precipitation_probability_max[i]}% chance</small>` : '';
+    const [icon, condition] = isForecast ? wmo(d.weather_code[i]) : ['📊', 'Climate estimate'];
+    const precipitation = isForecast ? d.precipitation_sum[i] : normal.precipitation;
+    const rain = Number.isFinite(precipitation) ? `${precipitation.toFixed(1)} mm` : '–';
+    const pop = isForecast && Number.isFinite(d.precipitation_probability_max[i]) ? `<small>${d.precipitation_probability_max[i]}% chance</small>` : '';
     const label = calendarLabel(day, { weekday: 'short', month: 'short', day: 'numeric' });
-    const temperatures = hasRange
-      ? `<span class="lo">${fmtT(min)}</span> <span class="hi">${fmtT(max)}</span>`
-      : '–';
-    return `<li class="${available ? '' : 'calendar-unavailable'}"><time datetime="${day}" title="${day}">${label}</time>` +
+    const temperatures = hasRange ? `<span class="lo">${fmtT(min)}</span> <span class="hi">${fmtT(max)}</span>` : '–';
+    const tempTitle = hasRange
+      ? `${isForecast ? 'Forecast' : 'Climate estimate (1991–2020 normal)'}: low ${fmtT(min)}, high ${fmtT(max)}`
+      : `${isForecast ? 'Forecast' : 'Climate estimate'} temperatures unavailable`;
+    return `<li class="calendar-${isForecast ? 'forecast' : 'estimate'}"><time datetime="${day}" title="${day}">${label}</time>` +
       `<span class="calendar-condition" title="${condition}"><i aria-hidden="true">${icon}</i><span>${condition}</span></span>` +
-      `<span class="calendar-precip" title="${available ? 'Forecast precipitation' : 'Forecast unavailable'}">${rain}${pop}</span>` +
+      `<span class="calendar-precip" title="${isForecast ? 'Forecast precipitation' : 'Climate estimate of mean daily precipitation (1991–2020)'}">${rain}${pop}</span>` +
       `<span class="bar${hasRange ? '' : ' empty'}"><i style="left:${left}%;width:${width}%"></i></span>` +
-      `<span class="calendar-temps" title="${hasRange ? `Low ${fmtT(min)}, high ${fmtT(max)}` : 'Forecast unavailable'}">${temperatures}</span></li>`;
+      `<span class="calendar-temps" title="${tempTitle}">${temperatures}</span></li>`;
   }).join('');
 }
 

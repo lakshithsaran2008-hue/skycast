@@ -9,7 +9,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#10222e">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="description" content="Interactive weather map with wind, temperature, rain, cloud and pressure layers, a daily forecast calendar and a 3-month outlook for any place.">
+<meta name="description" content="Interactive weather map with a daily forecast calendar, 1991–2020 climate estimates, and a 3-month outlook for any place.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -102,8 +102,8 @@
       <div class="legend"><span class="dot t"></span>Temperature <span class="dot r"></span>Rain</div>
 
       <h2>Daily calendar through 31 December 2028</h2>
-      <p id="calendar-status" class="calendar-status" aria-live="polite">Preparing daily calendar…</p>
-      <ul id="calendar" class="daily calendar" aria-label="Daily calendar from today through 31 December 2028; forecast details are shown only when available"></ul>
+      <p id="calendar-status" class="calendar-status" aria-live="polite">Loading forecast and climate estimates…</p>
+      <ul id="calendar" class="daily calendar" aria-label="Daily calendar with actual forecasts and 1991–2020 climate estimates where available"></ul>
       <h2>3-month outlook</h2>
       <div id="season" class="season"></div>
       <p class="note">Forecast data: Open-Meteo (ECMWF SEAS5 for the outlook). Map: OpenStreetMap contributors, CARTO.</p>
