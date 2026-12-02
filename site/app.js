@@ -1,6 +1,5 @@
 /* Skycast v1: weather map + forecast. Data: Open-Meteo (no API key needed). */
 const API = 'https://api.open-meteo.com/v1/forecast';
-const HISTORY_API = 'https://archive-api.open-meteo.com/v1/archive';
 const GEO = 'https://geocoding-api.open-meteo.com/v1/search';
 const REV = 'https://api.bigdatacloud.net/data/reverse-geocode-client';
 const FALLBACK = { lat: 28.6139, lon: 77.209, name: 'New Delhi, India' };
@@ -8,8 +7,8 @@ function getHome() { try { const h = JSON.parse(localStorage.getItem('sc_home'))
 function fallbackPlace() { const h = getHome(); return h ? { lat: h.lat, lon: h.lon, name: h.name, src: 'Your saved home' } : { lat: FALLBACK.lat, lon: FALLBACK.lon, name: FALLBACK.name, src: 'Default location' }; }
 
 const $ = (s) => document.querySelector(s);
-const state = { lat: null, lon: null, name: '', layer: 'rain', tempUnit: 'C', windUnit: 'kmh', data: null };
-let map, pin, searchTimer, historyToken = 0;
+const state = { lat: null, lon: null, name: '', layer: 'rain', tempUnit: 'C', windUnit: 'kmh', data: null, calendarStart: null };
+let map, pin, searchTimer, locationToken = 0;
 
 /* ---------- helpers ---------- */
 const WMO = {
@@ -96,8 +95,7 @@ function showStatus(msg, err) {
 }
 
 async function setLocation(lat, lon, name, zoom, source) {
-  const historyRequest = ++historyToken;
-  state.history = null; state.historyState = 'loading';
+  const request = ++locationToken;
   state.lat = lat; state.lon = lon; state.source = source || '';
   if (pin) pin.setLatLng([lat, lon]);
   else pin = L.marker([lat, lon], { icon: L.divIcon({ className: '', html: '<div class="pin"></div>', iconSize: [22, 22], iconAnchor: [11, 11] }), interactive: true, keyboard: false }).addTo(map);
@@ -116,21 +114,20 @@ async function setLocation(lat, lon, name, zoom, source) {
     for (let tryNo = 0; ; tryNo++) {   // the free weather service is sometimes busy: wait and try again
       try {
         const data = await getJSON(url);
-        if (historyRequest !== historyToken) return;
+        if (request !== locationToken) return;
         state.data = data;
         break;
       } catch (err) {
-        if (historyRequest !== historyToken) return;
+        if (request !== locationToken) return;
         if (tryNo >= 2) throw err;
         showStatus('Weather service is busy, trying again…');
         await new Promise((r) => setTimeout(r, 2000 * (tryNo + 1)));
       }
     }
     state.name = await namePromise;
-    if (historyRequest !== historyToken) return;
+    if (request !== locationToken) return;
     showStatus('');
     render();
-    loadHistory(lat, lon, historyRequest);
     loadSeasonal(lat, lon);
   } catch (e) {
     const why = String((e && e.message) || '');
@@ -196,8 +193,7 @@ function render() {
   ];
   $('#stats').innerHTML = stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   drawChart();
-  drawDaily();
-  drawHistory();
+  drawCalendar();
   drawSeasonal();
   drawGrid();
 }
@@ -213,25 +209,7 @@ function drawCurrentDate(now = new Date()) {
   }).format(now);
 }
 
-function drawDaily() {
-  const d = state.data.daily;
-  const lo = Math.min(...d.temperature_2m_min), hi = Math.max(...d.temperature_2m_max), span = hi - lo || 1;
-  $('#daily').innerHTML = d.time.map((day, i) => {
-    const label = i === 0 ? 'Today' : new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, {
-      timeZone: 'UTC', weekday: 'short', day: 'numeric',
-    });
-    const left = ((d.temperature_2m_min[i] - lo) / span) * 100;
-    const width = ((d.temperature_2m_max[i] - d.temperature_2m_min[i]) / span) * 100;
-    const pop = d.precipitation_probability_max[i];
-    const [icon, condition] = wmo(d.weather_code[i]);
-    return `<li><span>${label}</span><span title="${condition}">${icon}</span>` +
-      `<span class="pop">${pop != null ? pop + '%' : ''}</span>` +
-      `<span class="bar"><i style="left:${left}%;width:${Math.max(width, 6)}%"></i></span>` +
-      `<span><span class="lo">${fmtT(d.temperature_2m_min[i])}</span> <span class="hi">${fmtT(d.temperature_2m_max[i])}</span></span></li>`;
-  }).join('');
-}
-
-function historyDate(date, timezone) {
+function locationDate(date, timezone) {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit',
   }).formatToParts(date);
@@ -239,74 +217,60 @@ function historyDate(date, timezone) {
   return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
-async function loadHistory(lat, lon, request) {
-  const timezone = state.data.timezone || 'UTC';
-  const end = new Date(`${historyDate(new Date(), timezone)}T00:00:00Z`);
-  end.setUTCDate(end.getUTCDate() - 5);
-  const start = new Date(end);
-  start.setUTCDate(start.getUTCDate() - 364);
-  const date = (d) => d.toISOString().slice(0, 10);
-  const url = `${HISTORY_API}?latitude=${lat}&longitude=${lon}` +
-    `&start_date=${date(start)}&end_date=${date(end)}` +
-    '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum&timezone=auto';
-  try {
-    const data = await getJSON(url);
-    if (request !== historyToken) return;
-    if (!data.daily || !Array.isArray(data.daily.time) || data.daily.time.length !== 365) {
-      throw new Error('Historical data did not include 365 days');
-    }
-    state.history = data.daily;
-    state.historyState = 'ok';
-  } catch (e) {
-    if (request !== historyToken) return;
-    state.history = null;
-    state.historyState = 'error';
-  }
-  drawHistory();
+function calendarDates(start, end) {
+  const first = new Date(`${start}T00:00:00Z`).getTime();
+  const last = new Date(`${end}T00:00:00Z`).getTime();
+  const count = Math.max(0, Math.floor((last - first) / 86400000) + 1);
+  return Array.from({ length: count }, (_, i) => new Date(first + i * 86400000).toISOString().slice(0, 10));
 }
 
-function drawHistory() {
-  const status = $('#history-status'), list = $('#history');
-  if (!status || !list) return;
-  if (state.historyState === 'loading') {
-    status.textContent = 'Loading historical observations…';
-    list.innerHTML = '';
-    return;
-  }
-  if (state.historyState !== 'ok' || !state.history) {
-    status.textContent = 'Historical observations are not available for this spot right now.';
-    list.innerHTML = '';
-    return;
-  }
-  const d = state.history;
-  const firstDate = new Date(`${d.time[0]}T00:00:00Z`).toLocaleDateString(undefined, {
-    timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric',
-  });
-  const lastDate = new Date(`${d.time[d.time.length - 1]}T00:00:00Z`).toLocaleDateString(undefined, {
-    timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric',
-  });
-  status.textContent = `Observed daily conditions from ${firstDate} to ${lastDate}; archive data may lag by a few days.`;
+function calendarLabel(day, options) {
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, { timeZone: 'UTC', ...options });
+}
+
+function refreshDateDisplays(now = new Date()) {
+  drawCurrentDate(now);
+  if (state.data && state.calendarStart !== locationDate(now, state.data.timezone || 'UTC')) drawCalendar(now);
+}
+
+function drawCalendar(now = new Date()) {
+  const d = state.data.daily, status = $('#calendar-status'), list = $('#calendar');
+  const start = locationDate(now, state.data.timezone || 'UTC');
+  const end = '2028-12-31';
+  const days = calendarDates(start, end);
+  state.calendarStart = start;
+  const forecastByDate = new Map(d.time.map((day, i) => [day, i]));
+  const forecastDays = days.filter((day) => forecastByDate.has(day));
+  const forecastEnd = forecastDays[forecastDays.length - 1];
+  const firstLabel = calendarLabel(start, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+  const endLabel = calendarLabel(end, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+  const forecastLabel = forecastEnd
+    ? `Actual forecast is available through ${calendarLabel(forecastEnd, { month: 'short', day: 'numeric', year: 'numeric' })}; later dates are marked unavailable.`
+    : 'Actual forecast data is unavailable for this date range.';
+  status.textContent = `Daily calendar from ${firstLabel} through ${endLabel} (${days.length} days). ${forecastLabel}`;
   const temps = d.temperature_2m_min.concat(d.temperature_2m_max).filter(Number.isFinite);
   const lo = temps.length ? Math.min(...temps) : 0, hi = temps.length ? Math.max(...temps) : 1;
   const span = hi - lo || 1;
-  list.innerHTML = d.time.map((day, i) => {
-    const min = d.temperature_2m_min[i], max = d.temperature_2m_max[i];
-    const hasRange = Number.isFinite(min) && Number.isFinite(max);
+  list.innerHTML = days.map((day) => {
+    const i = forecastByDate.get(day);
+    const available = i != null;
+    const min = available ? d.temperature_2m_min[i] : null;
+    const max = available ? d.temperature_2m_max[i] : null;
+    const hasRange = available && Number.isFinite(min) && Number.isFinite(max);
     const left = hasRange ? ((min - lo) / span) * 100 : 0;
     const width = hasRange ? Math.max(((max - min) / span) * 100, 6) : 0;
-    const [icon, condition] = wmo(d.weather_code[i]);
-    const rain = Number.isFinite(d.precipitation_sum[i]) ? `${d.precipitation_sum[i].toFixed(1)} mm` : '–';
-    const label = new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, {
-      timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric',
-    });
+    const [icon, condition] = available ? wmo(d.weather_code[i]) : ['–', 'Forecast unavailable'];
+    const rain = available && Number.isFinite(d.precipitation_sum[i]) ? `${d.precipitation_sum[i].toFixed(1)} mm` : '–';
+    const pop = available && Number.isFinite(d.precipitation_probability_max[i]) ? `<small>${d.precipitation_probability_max[i]}% chance</small>` : '';
+    const label = calendarLabel(day, { weekday: 'short', month: 'short', day: 'numeric' });
     const temperatures = hasRange
       ? `<span class="lo">${fmtT(min)}</span> <span class="hi">${fmtT(max)}</span>`
       : '–';
-    return `<li><time datetime="${day}" title="${day}">${label}</time>` +
-      `<span class="history-condition" title="${condition}"><i>${icon}</i><span>${condition}</span></span>` +
-      `<span class="history-rain" title="Observed precipitation">${rain}</span>` +
+    return `<li class="${available ? '' : 'calendar-unavailable'}"><time datetime="${day}" title="${day}">${label}</time>` +
+      `<span class="calendar-condition" title="${condition}"><i aria-hidden="true">${icon}</i><span>${condition}</span></span>` +
+      `<span class="calendar-precip" title="${available ? 'Forecast precipitation' : 'Forecast unavailable'}">${rain}${pop}</span>` +
       `<span class="bar${hasRange ? '' : ' empty'}"><i style="left:${left}%;width:${width}%"></i></span>` +
-      `<span class="history-temps" title="${hasRange ? `Low ${fmtT(min)}, high ${fmtT(max)}` : 'Temperature unavailable'}">${temperatures}</span></li>`;
+      `<span class="calendar-temps" title="${hasRange ? `Low ${fmtT(min)}, high ${fmtT(max)}` : 'Forecast unavailable'}">${temperatures}</span></li>`;
   }).join('');
 }
 
@@ -458,7 +422,7 @@ function initSearch() {
 /* ---------- boot ---------- */
 function init() {
   if (/netlify\.app$/.test(location.hostname)) document.body.classList.add('netlify');
-  setInterval(drawCurrentDate, 60000);
+  setInterval(refreshDateDisplays, 60000);
   state.tempUnit = load('sc_temp') || 'C'; state.windUnit = load('sc_wind') || 'kmh';
   $('#u-temp').value = state.tempUnit; $('#u-wind').value = state.windUnit;
   initMap(); initSearch();
