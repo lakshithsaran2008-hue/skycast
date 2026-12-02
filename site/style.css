@@ -56,6 +56,7 @@ canvas#chart{width:100%;height:170px;display:block}
 .daily{list-style:none;margin:0;padding:0}
 .daily li{display:grid;grid-template-columns:62px 30px 44px 1fr 44px;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}
 .daily li:last-child{border-bottom:0}
+.daily .pop{color:var(--rain);font-size:12px}
 .daily .lo{color:var(--muted);text-align:right}
 .daily .hi{font-weight:600}
 .bar{height:5px;border-radius:3px;background:var(--panel-2);position:relative}

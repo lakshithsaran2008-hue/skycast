@@ -111,8 +111,8 @@ async function setLocation(lat, lon, name, zoom, source) {
     const url = `${API}?latitude=${lat}&longitude=${lon}` +
       '&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m' +
       '&hourly=temperature_2m,precipitation,precipitation_probability' +
-      '&daily=sunrise,sunset,uv_index_max' +
-      '&forecast_days=1&timezone=auto&wind_speed_unit=kmh';
+      '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,sunrise,sunset,uv_index_max' +
+      '&forecast_days=16&timezone=auto&wind_speed_unit=kmh';
     for (let tryNo = 0; ; tryNo++) {   // the free weather service is sometimes busy: wait and try again
       try {
         const data = await getJSON(url);
@@ -196,6 +196,7 @@ function render() {
   ];
   $('#stats').innerHTML = stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   drawChart();
+  drawDaily();
   drawHistory();
   drawSeasonal();
   drawGrid();
@@ -210,6 +211,24 @@ function drawCurrentDate(now = new Date()) {
     day: 'numeric',
     year: 'numeric',
   }).format(now);
+}
+
+function drawDaily() {
+  const d = state.data.daily;
+  const lo = Math.min(...d.temperature_2m_min), hi = Math.max(...d.temperature_2m_max), span = hi - lo || 1;
+  $('#daily').innerHTML = d.time.map((day, i) => {
+    const label = i === 0 ? 'Today' : new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, {
+      timeZone: 'UTC', weekday: 'short', day: 'numeric',
+    });
+    const left = ((d.temperature_2m_min[i] - lo) / span) * 100;
+    const width = ((d.temperature_2m_max[i] - d.temperature_2m_min[i]) / span) * 100;
+    const pop = d.precipitation_probability_max[i];
+    const [icon, condition] = wmo(d.weather_code[i]);
+    return `<li><span>${label}</span><span title="${condition}">${icon}</span>` +
+      `<span class="pop">${pop != null ? pop + '%' : ''}</span>` +
+      `<span class="bar"><i style="left:${left}%;width:${Math.max(width, 6)}%"></i></span>` +
+      `<span><span class="lo">${fmtT(d.temperature_2m_min[i])}</span> <span class="hi">${fmtT(d.temperature_2m_max[i])}</span></span></li>`;
+  }).join('');
 }
 
 function historyDate(date, timezone) {
